@@ -6,10 +6,8 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
-import android.text.InputType
 import android.view.Gravity
 import android.widget.Button
-import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -62,31 +60,6 @@ class MainActivity : Activity() {
         }
         boton("Abrir Accesibilidad") {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        }
-
-        texto("Reloj: repetir cada (0 y 0 = sin pausa)", 16f)
-        val minutosGuardados = ajustes.getLong("intervalo", 0L) / 60_000
-        fun campo(pista: String, valor: Long) = EditText(this).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER
-            hint = pista
-            setText(valor.toString())
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-        }
-        val horas = campo("Horas", minutosGuardados / 60)
-        val minutos = campo("Minutos", minutosGuardados % 60)
-        val fila = LinearLayout(this).apply { gravity = Gravity.CENTER }
-        fun etiqueta(t: String) = TextView(this).apply { text = t; setTextColor(Color.WHITE) }
-        fila.addView(horas, LinearLayout.LayoutParams(dp(72), -2))
-        fila.addView(etiqueta("horas   "))
-        fila.addView(minutos, LinearLayout.LayoutParams(dp(72), -2))
-        fila.addView(etiqueta("min"))
-        caja.addView(fila)
-        boton("Guardar reloj") {
-            val h = (horas.text.toString().toLongOrNull() ?: 0L).coerceAtMost(999)
-            val m = (minutos.text.toString().toLongOrNull() ?: 0L).coerceAtMost(999)
-            ajustes.edit().putLong("intervalo", (h * 60 + m) * 60_000).apply()
-            aviso("Guardado. Toca Parar y luego Repetir para aplicarlo")
         }
 
         boton("Elegir fondo") {

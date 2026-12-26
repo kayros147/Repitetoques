@@ -2,7 +2,6 @@ package com.repite.toques
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
-import android.content.Intent
 import android.graphics.Color
 import android.graphics.Path
 import android.graphics.PixelFormat
@@ -10,11 +9,14 @@ import android.graphics.PointF
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.text.InputType
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import android.widget.Button
+import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -51,6 +53,7 @@ class MacroService : AccessibilityService() {
 
     private fun ocultarPanel() {
         parar()
+        cerrarReloj()
         panel?.let { wm.removeView(it) }
         panel = null
     }
@@ -125,7 +128,7 @@ class MacroService : AccessibilityService() {
         icono(botones, R.drawable.ic_grabar, "Grabar").setOnClickListener { grabar() }
         icono(botones, R.drawable.ic_repetir, "Repetir").setOnClickListener { repetir() }
         icono(botones, R.drawable.ic_parar, "Parar").setOnClickListener { parar() }
-        icono(botones, R.drawable.ic_reloj, "Reloj").setOnClickListener { abrirApp() }
+        icono(botones, R.drawable.ic_reloj, "Reloj").setOnClickListener { mostrarReloj() }
         icono(botones, R.drawable.ic_apagar, "Apagar").setOnClickListener { ocultarPanel() }
         caja.addView(botones)
 
@@ -141,11 +144,69 @@ class MacroService : AccessibilityService() {
         panel = caja
     }
 
-    private fun abrirApp() {
+    /** Ventana flotante para elegir cada cuánto repetir. */
+    private fun mostrarReloj() {
         parar()
-        startActivity(
-            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
+        cerrarReloj()
+        val ajustes = getSharedPreferences("ajustes", MODE_PRIVATE)
+        val total = ajustes.getLong("intervalo", 0L) / 1000
+        val caja = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundResource(R.drawable.panel)
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+        }
+        fun texto(t: String) = TextView(this).apply {
+            text = t
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+        }
+        caja.addView(texto("Repetir cada (todo en 0 = sin pausa)"))
+        val fila = LinearLayout(this).apply { gravity = Gravity.CENTER }
+        fun campo(nombre: String, valor: Long): EditText {
+            val columna = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            val entrada = EditText(this).apply {
+                inputType = InputType.TYPE_CLASS_NUMBER
+                setText(valor.toString())
+                setSelectAllOnFocus(true)
+                gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
+            }
+            columna.addView(entrada)
+            columna.addView(texto(nombre))
+            fila.addView(columna, LinearLayout.LayoutParams(dp(72), -2))
+            return entrada
+        }
+        val horas = campo("Horas", total / 3600)
+        val minutos = campo("Min", total / 60 % 60)
+        val segundos = campo("Seg", total % 60)
+        caja.addView(fila)
+
+        val acciones = LinearLayout(this).apply { gravity = Gravity.CENTER }
+        fun boton(t: String, accion: () -> Unit) = acciones.addView(Button(this).apply {
+            text = t
+            setOnClickListener { accion() }
+        })
+        fun leer(e: EditText) = (e.text.toString().toLongOrNull() ?: 0L).coerceIn(0L, 999L)
+        boton("Cancelar") { cerrarReloj() }
+        boton("Guardar") {
+            val s = leer(horas) * 3600 + leer(minutos) * 60 + leer(segundos)
+            ajustes.edit().putLong("intervalo", s * 1000).apply()
+            cerrarReloj()
+        }
+        caja.addView(acciones)
+
+        val p = parametros(dp(260), WindowManager.LayoutParams.WRAP_CONTENT)
+        // Debe poder recibir el foco para que salga el teclado.
+        p.flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        p.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        p.y = dp(80)
+        wm.addView(caja, p)
+        ventanaReloj = caja
+    }
+
+    private fun cerrarReloj() {
+        ventanaReloj?.let { wm.removeView(it) }
+        ventanaReloj = null
     }
 
     /** Evita que la pantalla se apague mientras el reloj espera. */
@@ -173,6 +234,7 @@ class MacroService : AccessibilityService() {
 
     private fun grabar() {
         parar()
+        cerrarReloj()
         trazos.clear()
         finAnterior = SystemClock.uptimeMillis()
 
@@ -248,6 +310,7 @@ class MacroService : AccessibilityService() {
 
     private fun repetir() {
         parar()
+        cerrarReloj()
         if (trazos.isEmpty()) return
         repitiendo = true
         intervalo = getSharedPreferences("ajustes", MODE_PRIVATE).getLong("intervalo", 0L)
@@ -258,6 +321,7 @@ class MacroService : AccessibilityService() {
     private var ronda = 0
     private var intervalo = 0L
     private var cuenta: TextView? = null
+    private var ventanaReloj: View? = null
 
     private fun paso(i: Int, miRonda: Int) {
         if (!repitiendo || miRonda != ronda) return
