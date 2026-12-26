@@ -2,6 +2,7 @@ package com.repite.toques
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Path
 import android.graphics.PixelFormat
@@ -14,7 +15,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
-import android.widget.Button
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -62,6 +63,8 @@ class MacroService : AccessibilityService() {
         PixelFormat.TRANSLUCENT
     )
 
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
     private fun mostrarPanel() {
         // Si ya existe, se vuelve a agregar para que quede por encima.
         panel?.let {
@@ -70,8 +73,14 @@ class MacroService : AccessibilityService() {
             wm.addView(it, p)
             return
         }
-        val caja = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val botones = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun columna() = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        val caja = columna()
+        caja.setBackgroundResource(R.drawable.panel)
+        caja.setPadding(dp(4), dp(6), dp(4), dp(6))
+        val botones = columna()
         val p = parametros(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT
@@ -80,13 +89,14 @@ class MacroService : AccessibilityService() {
         p.x = posX
         p.y = posY
 
-        val asa = TextView(this).apply {
-            text = "✥ Mover"
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            setBackgroundColor(0xDD333333.toInt())
-            setPadding(24, 24, 24, 24)
+        fun icono(grupo: LinearLayout, imagen: Int, nombre: String) = ImageView(this).also {
+            it.setImageResource(imagen)
+            it.contentDescription = nombre
+            it.setPadding(dp(8), dp(8), dp(8), dp(8))
+            grupo.addView(it, LinearLayout.LayoutParams(dp(40), dp(40)))
         }
+
+        val asa = icono(caja, R.drawable.ic_mover, "Mover")
         var dedoX = 0f
         var dedoY = 0f
         asa.setOnTouchListener { _, e ->
@@ -105,26 +115,60 @@ class MacroService : AccessibilityService() {
             }
             true
         }
-        caja.addView(asa)
 
-        fun boton(grupo: LinearLayout, nombre: String, accion: (Button) -> Unit) =
-            grupo.addView(Button(this).apply {
-                text = nombre
-                setOnClickListener { accion(this) }
-            })
-        boton(caja, "–") {
+        val encoger = icono(caja, R.drawable.ic_menos, "Encoger")
+        encoger.setOnClickListener {
             val oculto = botones.visibility == View.GONE
             botones.visibility = if (oculto) View.VISIBLE else View.GONE
-            it.text = if (oculto) "–" else "+"
+            encoger.setImageResource(if (oculto) R.drawable.ic_menos else R.drawable.ic_mas)
         }
-        boton(botones, "Grabar") { grabar() }
-        boton(botones, "Repetir") { repetir() }
-        boton(botones, "Parar") { parar() }
-        boton(botones, "Apagar") { ocultarPanel() }
+        icono(botones, R.drawable.ic_grabar, "Grabar").setOnClickListener { grabar() }
+        icono(botones, R.drawable.ic_repetir, "Repetir").setOnClickListener { repetir() }
+        icono(botones, R.drawable.ic_parar, "Parar").setOnClickListener { parar() }
+        icono(botones, R.drawable.ic_reloj, "Reloj").setOnClickListener { abrirApp() }
+        icono(botones, R.drawable.ic_apagar, "Apagar").setOnClickListener { ocultarPanel() }
         caja.addView(botones)
+
+        cuenta = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 11f
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+        }
+        caja.addView(cuenta)
 
         wm.addView(caja, p)
         panel = caja
+    }
+
+    private fun abrirApp() {
+        parar()
+        startActivity(
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    }
+
+    /** Evita que la pantalla se apague mientras el reloj espera. */
+    private fun pantallaEncendida(si: Boolean) {
+        val vista = panel ?: return
+        val p = vista.layoutParams as WindowManager.LayoutParams
+        val bandera = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        p.flags = if (si) p.flags or bandera else p.flags and bandera.inv()
+        wm.updateViewLayout(vista, p)
+    }
+
+    private fun esperar(hasta: Long, miRonda: Int) {
+        if (!repitiendo || miRonda != ronda) return
+        val falta = hasta - SystemClock.elapsedRealtime()
+        if (falta <= 0) {
+            cuenta?.visibility = View.GONE
+            paso(0, miRonda)
+            return
+        }
+        val s = (falta + 999) / 1000
+        cuenta?.visibility = View.VISIBLE
+        cuenta?.text = String.format("%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
+        reloj.postDelayed({ esperar(hasta, miRonda) }, minOf(falta, 1000L))
     }
 
     private fun grabar() {
@@ -206,17 +250,27 @@ class MacroService : AccessibilityService() {
         parar()
         if (trazos.isEmpty()) return
         repitiendo = true
+        intervalo = getSharedPreferences("ajustes", MODE_PRIVATE).getLong("intervalo", 0L)
+        pantallaEncendida(true)
         paso(0, ++ronda)
     }
 
     private var ronda = 0
+    private var intervalo = 0L
+    private var cuenta: TextView? = null
 
     private fun paso(i: Int, miRonda: Int) {
         if (!repitiendo || miRonda != ronda) return
         val trazo = trazos[i]
         reloj.postDelayed({
             if (repitiendo && miRonda == ronda) {
-                ejecutar(trazo) { paso((i + 1) % trazos.size, miRonda) }
+                ejecutar(trazo) {
+                    if (i == trazos.lastIndex && intervalo > 0) {
+                        esperar(SystemClock.elapsedRealtime() + intervalo, miRonda)
+                    } else {
+                        paso((i + 1) % trazos.size, miRonda)
+                    }
+                }
             }
         }, trazo.espera.coerceAtLeast(100))
     }
@@ -227,6 +281,8 @@ class MacroService : AccessibilityService() {
         reloj.removeCallbacksAndMessages(null)
         captura?.let { wm.removeView(it) }
         captura = null
+        cuenta?.visibility = View.GONE
+        pantallaEncendida(false)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
