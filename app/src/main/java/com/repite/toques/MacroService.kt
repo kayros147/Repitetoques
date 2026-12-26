@@ -2,6 +2,7 @@ package com.repite.toques
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.graphics.Color
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.PointF
@@ -15,6 +16,7 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.TextView
 
 /** Un toque o deslizamiento: espera previa, duración y puntos recorridos. */
 data class Trazo(val espera: Long, val duracion: Long, val puntos: List<PointF>)
@@ -28,9 +30,28 @@ class MacroService : AccessibilityService() {
     private var repitiendo = false
     private var finAnterior = 0L
 
+    companion object {
+        var activo: MacroService? = null
+    }
+
+    private var posX = 0
+    private var posY = 400
+
     override fun onServiceConnected() {
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        activo = this
         mostrarPanel()
+    }
+
+    /** Enciende o apaga el panel sin desactivar el servicio. */
+    fun alternarPanel() {
+        if (panel == null) mostrarPanel() else ocultarPanel()
+    }
+
+    private fun ocultarPanel() {
+        parar()
+        panel?.let { wm.removeView(it) }
+        panel = null
     }
 
     private fun parametros(ancho: Int, alto: Int) = WindowManager.LayoutParams(
@@ -42,18 +63,66 @@ class MacroService : AccessibilityService() {
     )
 
     private fun mostrarPanel() {
-        panel?.let { wm.removeView(it) }
+        // Si ya existe, se vuelve a agregar para que quede por encima.
+        panel?.let {
+            val p = it.layoutParams
+            wm.removeView(it)
+            wm.addView(it, p)
+            return
+        }
         val caja = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        fun boton(nombre: String, accion: () -> Unit) =
-            caja.addView(Button(this).apply { text = nombre; setOnClickListener { accion() } })
-        boton("Grabar") { grabar() }
-        boton("Repetir") { repetir() }
-        boton("Parar") { parar() }
+        val botones = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val p = parametros(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT
         )
-        p.gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        p.gravity = Gravity.TOP or Gravity.START
+        p.x = posX
+        p.y = posY
+
+        val asa = TextView(this).apply {
+            text = "✥ Mover"
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setBackgroundColor(0xDD333333.toInt())
+            setPadding(24, 24, 24, 24)
+        }
+        var dedoX = 0f
+        var dedoY = 0f
+        asa.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    dedoX = e.rawX - p.x
+                    dedoY = e.rawY - p.y
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    p.x = (e.rawX - dedoX).toInt()
+                    p.y = (e.rawY - dedoY).toInt()
+                    posX = p.x
+                    posY = p.y
+                    wm.updateViewLayout(caja, p)
+                }
+            }
+            true
+        }
+        caja.addView(asa)
+
+        fun boton(grupo: LinearLayout, nombre: String, accion: (Button) -> Unit) =
+            grupo.addView(Button(this).apply {
+                text = nombre
+                setOnClickListener { accion(this) }
+            })
+        boton(caja, "–") {
+            val oculto = botones.visibility == View.GONE
+            botones.visibility = if (oculto) View.VISIBLE else View.GONE
+            it.text = if (oculto) "–" else "+"
+        }
+        boton(botones, "Grabar") { grabar() }
+        boton(botones, "Repetir") { repetir() }
+        boton(botones, "Parar") { parar() }
+        boton(botones, "Apagar") { ocultarPanel() }
+        caja.addView(botones)
+
         wm.addView(caja, p)
         panel = caja
     }
@@ -164,9 +233,8 @@ class MacroService : AccessibilityService() {
     override fun onInterrupt() = parar()
 
     override fun onDestroy() {
-        parar()
-        panel?.let { wm.removeView(it) }
-        panel = null
+        ocultarPanel()
+        activo = null
         super.onDestroy()
     }
 }
