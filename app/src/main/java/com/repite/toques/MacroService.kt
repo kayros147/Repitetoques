@@ -42,8 +42,7 @@ class MacroService : AccessibilityService() {
 
     override fun onServiceConnected() {
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
-        activo = this
-        mostrarPanel()
+        activo = this // el panel solo aparece con el botón de la app
     }
 
     /** Enciende o apaga el panel sin desactivar el servicio. */
